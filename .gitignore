@@ -1,0 +1,13 @@
+.env
+.venv/
+frontend/node_modules/
+frontend/.next/
+backend/.pytest_cache/
+backend/__pycache__/
+backend/.mypy_cache/
+**/__pycache__/
+*.pyc
+storage/uploads/*
+!storage/uploads/.gitkeep
+
+.codex

@@ -1,0 +1,88 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: ai-story-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+    container_name: ai-story-backend
+    restart: unless-stopped
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      UPLOAD_DIR: ${UPLOAD_DIR}
+      SQLALCHEMY_ECHO: ${SQLALCHEMY_ECHO:-false}
+      SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-ai_story_session}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      API_KEY_ENCRYPTION_KEY: ${API_KEY_ENCRYPTION_KEY}
+      PROVIDER_VALIDATION_TIMEOUT_SECONDS: ${PROVIDER_VALIDATION_TIMEOUT_SECONDS:-10}
+      THUMBNAIL_MAX_SIZE_BYTES: ${THUMBNAIL_MAX_SIZE_BYTES:-5242880}
+      STORY_SERVICE_PROMPT: ${STORY_SERVICE_PROMPT}
+      STORY_GENERATION_MAX_CONTEXT_BLOCKS: ${STORY_GENERATION_MAX_CONTEXT_BLOCKS:-12}
+      STORY_GENERATION_MAX_OUTPUT_TOKENS: ${STORY_GENERATION_MAX_OUTPUT_TOKENS:-1200}
+      STORY_SUMMARY_TRIGGER_BLOCK_COUNT: ${STORY_SUMMARY_TRIGGER_BLOCK_COUNT:-6}
+      STORY_SUMMARY_MAX_OUTPUT_TOKENS: ${STORY_SUMMARY_MAX_OUTPUT_TOKENS:-700}
+      STORY_SUMMARY_PROMPT: ${STORY_SUMMARY_PROMPT}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - ./storage/uploads:/app/storage/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: ai-story-frontend
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
+      INTERNAL_API_BASE_URL: ${INTERNAL_API_BASE_URL}
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((res)=>{if(!res.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ai-story-nginx
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    ports:
+      - "${NGINX_PORT:-80}:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  postgres_data:
